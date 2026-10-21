@@ -1,0 +1,61 @@
+#!/bin/bash
+
+set -ex
+
+rm -rf .cache .downloads experiment_logs
+
+export MLFLOW_TRACKING_URI="http://panta-rhei.mlflow.kplabs.pl"
+
+for splits_file in data/proba_v_simulator_train_splits_x*.yaml; do
+	echo "$splits_file"
+
+	# Pretraining
+	PRETRAIN_UNET_RUN_NAME="Pretrain HR-LR decoder-encoder using HR to LR registration $(basename "$splits_file" .yaml)"
+	PRETRAIN_CVAE_UNET_RUN_NAME="Pretrain HR-LR cVAE using HR to LR registration $(basename "$splits_file" .yaml)"
+	python -m training.train_simulator \
+		--model-kind cvae_unet \
+		--skips-fusion none \
+		--end simple \
+		--remote-logging \
+		--epochs 5000 \
+		--batch-size-train 24 \
+		--l1-weight 1 --lpips-weight 1 --sobel-weight 0 \
+		--proba-v-splits-path "$splits_file" \
+		"$PRETRAIN_CVAE_UNET_RUN_NAME"
+	python -m training.train_simulator \
+		--model-kind unet \
+		--skips-fusion none \
+		--remote-logging \
+		--epochs 5000 \
+		--batch-size-train 24 \
+		--proba-v-splits-path "$splits_file" \
+		--l1-weight 1 --lpips-weight 1 --sobel-weight 0 \
+		"$PRETRAIN_UNET_RUN_NAME"
+
+	# Manual checkpoints
+	# run_id_x_encoder=""
+	# run_id_xy_encoder=""
+
+	# Automatic retrieval of the last pretrained checkpoints from MLflow
+	run_id_x_encoder=$(mlflow runs list --experiment-id 1 | grep "$PRETRAIN_UNET_RUN_NAME" | head -n 1 | awk '{print $NF}')
+	run_id_xy_encoder=$(mlflow runs list --experiment-id 1 | grep "$PRETRAIN_CVAE_UNET_RUN_NAME" | head -n 1 | awk '{print $NF}')
+
+	x_encoder_ckpt_uri="ssh://ftp_ml:zCm5E0xc@mldisk.kplabs.pl:/ml_infrastructure_storage/mlflow/panta_rhei/artifacts/1/${run_id_x_encoder}/artifacts/last/last.ckpt"
+	xy_encoder_ckpt_uri="ssh://ftp_ml:zCm5E0xc@mldisk.kplabs.pl:/ml_infrastructure_storage/mlflow/panta_rhei/artifacts/1/${run_id_xy_encoder}/artifacts/last/last.ckpt"
+
+	# Finetuning
+	FINETUNE_RUN_NAME="Finetune HR-LR cVAE UNet using HR to LR registration with expanded sym attention from pretrained encoders with even l1, lpips, sobel loss, and 500 epochs dropout ramp $(basename "$splits_file" .yaml)"
+	python -m training.train_simulator \
+		--model-kind cvae_unet \
+		--end attention \
+		--x-encoder-ckpt-uri "$x_encoder_ckpt_uri" \
+		--xy-encoder-ckpt-uri "$xy_encoder_ckpt_uri" \
+		--remote-logging \
+		--initial-dropout-rate 1.0 \
+		--dropout-ramp-epochs 500 \
+		--epochs 16000 \
+		--batch-size-train 24 \
+		--proba-v-splits-path "$splits_file" \
+		--l1-weight 1 --lpips-weight 1 --sobel-weight 1 \
+		"$FINETUNE_RUN_NAME"
+done

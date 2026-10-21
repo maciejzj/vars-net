@@ -1,0 +1,5 @@
+if ! [ -d data/proba_v ]; then
+    wget --quiet 'https://zenodo.org/records/6327426/files/probav_data.zip?download=1' -O data/proba_v.zip
+    unzip -q 'data/proba_v.zip' -d data/proba_v
+    rm -rf 'data/proba_v.zip'
+fi

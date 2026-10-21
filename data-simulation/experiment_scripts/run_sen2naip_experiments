@@ -1,0 +1,71 @@
+#!/bin/bash
+
+set -ex
+
+rm -rf .cache .downloads experiment_logs
+
+export MLFLOW_TRACKING_URI="http://panta-rhei.mlflow.kplabs.pl"
+
+# Pretraining
+PRETRAIN_UNET_RUN_NAME="(Sen2NAIP harmonized) Pretrain HR-LR decoder-encoder"
+PRETRAIN_CVAE_UNET_RUN_NAME="(Sen2NAIP harmonized) Pretrain HR-LR cVAE using HR to LR registration"
+python -m training.train_simulator \
+	--dataset-name sen2naip \
+	--naip-harmonize \
+	--model-kind cvae_unet \
+	--skips-fusion none \
+	--end simple \
+	--remote-logging \
+	--epochs 160 \
+	--batch-size-train 24 \
+	--l1-weight 1 --lpips-weight 1 --sobel-weight 0 \
+	"$PRETRAIN_CVAE_UNET_RUN_NAME"
+python -m training.train_simulator \
+	--dataset-name sen2naip \
+	--naip-harmonize \
+	--model-kind unet \
+	--skips-fusion none \
+	--remote-logging \
+	--epochs 80 \
+	--batch-size-train 24 \
+	--l1-weight 1 --lpips-weight 1 --sobel-weight 0 \
+	"$PRETRAIN_UNET_RUN_NAME"
+
+# Manual checkpoints
+# run_id_x_encoder=""
+# run_id_xy_encoder=""
+
+# Automatic retrieval of the last pretrained checkpoints from MLflow
+run_id_x_encoder=$(mlflow runs list --experiment-id 1 | grep "$PRETRAIN_UNET_RUN_NAME" | head -n 1 | awk '{print $NF}')
+run_id_xy_encoder=$(mlflow runs list --experiment-id 1 | grep "$PRETRAIN_CVAE_UNET_RUN_NAME" | head -n 1 | awk '{print $NF}')
+
+x_encoder_ckpt_uri="ssh://ftp_ml:zCm5E0xc@mldisk.kplabs.pl:/ml_infrastructure_storage/mlflow/panta_rhei/artifacts/1/${run_id_x_encoder}/artifacts/last/last.ckpt"
+xy_encoder_ckpt_uri="ssh://ftp_ml:zCm5E0xc@mldisk.kplabs.pl:/ml_infrastructure_storage/mlflow/panta_rhei/artifacts/1/${run_id_xy_encoder}/artifacts/last/last.ckpt"
+
+# Finetuning
+FINETUNE_RUN_NAME="(Sen2NAIP harmonized) Finetune HR-LR cVAE UNet using HR to LR registration with expanded sym attention from pretrained encoders with even l1, lpips, sobel loss, and 500 epochs dropout ramp"
+python -m training.train_simulator \
+	--dataset-name sen2naip \
+	--naip-harmonize \
+	--model-kind cvae_unet \
+	--end attention \
+	--x-encoder-ckpt-uri "$x_encoder_ckpt_uri" \
+	--xy-encoder-ckpt-uri "$xy_encoder_ckpt_uri" \
+	--remote-logging \
+	--initial-dropout-rate 1.0 \
+	--dropout-ramp-epochs 250 \
+	--epochs 640 \
+	--batch-size-train 24 \
+	--l1-weight 1 --lpips-weight 1 --sobel-weight 1 \
+	"$FINETUNE_RUN_NAME"
+
+# Manual ckeckpoint
+# simulator_run_id=""
+
+# Automatic retrieval of the last finetuned checkpoint from MLflow
+simulator_run_id=$(mlflow runs list --experiment-id 1 | grep "$FINETUNE_RUN_NAME" | head -n 1 | awk '{print $NF}')
+
+simulator_ckpt_uri="ssh://ftp_ml:zCm5E0xc@mldisk.kplabs.pl:/ml_infrastructure_storage/mlflow/panta_rhei/artifacts/1/${simulator_run_id}/artifacts/last/last.ckpt"
+
+# Train from prior
+python -m training.train_misr --dataset-name sen2naip --remote-logging --epochs 160 --leading-img --data cvae_unet --simulator-generate --simulator-ckpt-uri "$simulator_ckpt_uri" --naip-harmonize "(Sen2NAIP harmonized) Train MISR from data simulated with cVAE UNet from prior trained with HR to LR reg with expanded sym attention"

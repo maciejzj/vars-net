@@ -1,0 +1,63 @@
+#!/bin/bash
+
+set -ex
+
+rm -rf .cache .downloads experiment_logs
+
+# Pretraining (use ones from run_proba_v_experiments)
+PRETRAIN_UNET_RUN_NAME="Pretrain HR-LR decoder-encoder using HR to LR registration"
+PRETRAIN_CVAE_UNET_RUN_NAME="Pretrain HR-LR cVAE using HR to LR registration"
+
+# Manual checkpoints
+# run_id_x_encoder=""
+# run_id_xy_encoder=""
+
+# Automatic retrieval of the last pretrained checkpoints from MLflow
+run_id_x_encoder=$(mlflow runs list --experiment-id 1 | grep "$PRETRAIN_UNET_RUN_NAME" | head -n 1 | awk '{print $NF}')
+run_id_xy_encoder=$(mlflow runs list --experiment-id 1 | grep "$PRETRAIN_CVAE_UNET_RUN_NAME" | head -n 1 | awk '{print $NF}')
+
+x_encoder_ckpt_uri="ssh://ftp_ml:zCm5E0xc@mldisk.kplabs.pl:/ml_infrastructure_storage/mlflow/panta_rhei/artifacts/1/2621af9c116042d8bf221b3f32436711/artifacts/last/last.ckpt"
+xy_encoder_ckpt_uri="ssh://ftp_ml:zCm5E0xc@mldisk.kplabs.pl:/ml_infrastructure_storage/mlflow/panta_rhei/artifacts/1/7a747de7fe27419e85b4d8dbc7c333d8/artifacts/last/last.ckpt"
+
+# Deterministic UNet (with fusion)
+
+ABLATION_RUN_NAME="Ablation: Train HR-LR UNet (deterministic) with attention-based fusion"
+# python -m training.train_simulator \
+# 	--model-kind unet \
+# 	--skips-fusion attention \
+# 	--end attention \
+# 	--remote-logging \
+# 	--epochs 5000 \
+# 	--batch-size-train 24 \
+# 	--l1-weight 1 --lpips-weight 1 --sobel-weight 1 \
+# 	"$ABLATION_RUN_NAME"
+
+# Deterministic UNet (without fusion)
+
+ABLATION_RUN_NAME="Ablation: Train HR-LR UNet (deterministic) without attention-based fusion"
+# python -m training.train_simulator \
+# 	--model-kind unet \
+# 	--skips-fusion concat \
+# 	--end simple \
+# 	--remote-logging \
+# 	--epochs 5000 \
+# 	--batch-size-train 24 \
+# 	--l1-weight 1 --lpips-weight 1 --sobel-weight 1 \
+# 	"$ABLATION_RUN_NAME"
+
+# cVAE Unet (no fusion)
+
+ABLATION_RUN_NAME="Ablation: Finetune HR-LR cVAE UNet without attention-based fusion"
+python -m training.train_simulator \
+	--model-kind cvae_unet \
+	--end simple \
+	--skips-fusion concat \
+	--x-encoder-ckpt-uri "$x_encoder_ckpt_uri" \
+	--xy-encoder-ckpt-uri "$xy_encoder_ckpt_uri" \
+	--remote-logging \
+	--initial-dropout-rate 1.0 \
+	--dropout-ramp-epochs 500 \
+	--epochs 16000 \
+	--batch-size-train 24 \
+	--l1-weight 1 --lpips-weight 1 --sobel-weight 1 \
+	"$ABLATION_RUN_NAME"

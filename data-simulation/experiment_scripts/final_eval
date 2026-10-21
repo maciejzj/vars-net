@@ -1,0 +1,59 @@
+#!/bin/bash
+
+set -ex
+
+rm -rf .cache .downloads experiment_logs
+
+
+# cVAE
+run_id="7a747de7fe27419e85b4d8dbc7c333d8"
+python -m training.train_simulator \
+	--model-kind cvae_unet \
+	--skips-fusion none \
+	--end simple \
+	--remote-logging \
+	--test-only \
+	--model-ckpt-uri "ssh://ftp_ml:zCm5E0xc@mldisk.kplabs.pl:/ml_infrastructure_storage/mlflow/panta_rhei/artifacts/1/${run_id}/artifacts/last/last.ckpt" \
+	"Final evaluation cVAE"
+
+# ED
+run_id="2621af9c116042d8bf221b3f32436711"
+python -m training.train_simulator \
+	--model-kind unet \
+	--skips-fusion none \
+	--remote-logging \
+	--test-only \
+	--model-ckpt-uri "ssh://ftp_ml:zCm5E0xc@mldisk.kplabs.pl:/ml_infrastructure_storage/mlflow/panta_rhei/artifacts/1/${run_id}/artifacts/last/last.ckpt" \
+	"Final evaluation ED"
+
+# cVAE UNet
+run_id="2b2f86e5deff428291c0f578664654ab"
+python -m training.train_simulator \
+	--model-kind cvae_unet \
+	--end attention \
+	--remote-logging \
+	--test-only \
+	--model-ckpt-uri "ssh://ftp_ml:zCm5E0xc@mldisk.kplabs.pl:/ml_infrastructure_storage/mlflow/panta_rhei/artifacts/1/${run_id}/artifacts/last/last.ckpt" \
+	"Final evaluation cVAE UNet"
+
+# cVAE UNet ablation (no fusion)
+run_id="f296ed4e7cb148de99d5ecaef8e6108c"
+python -m training.train_simulator \
+	--model-kind cvae_unet \
+	--end simple \
+	--skips-fusion concat \
+	--remote-logging \
+	--test-only \
+	--model-ckpt-uri "ssh://ftp_ml:zCm5E0xc@mldisk.kplabs.pl:/ml_infrastructure_storage/mlflow/panta_rhei/artifacts/1/${run_id}/artifacts/last/last.ckpt" \
+	"Final evaluation cVAE UNet ablation (no fusion)"
+
+# UNet ablation (deterministic)
+run_id="603e1ae308b54e98a0b8e0fc46749de2"
+python -m training.train_simulator \
+	--model-kind unet \
+	--skips-fusion attention \
+	--test-only \
+	--remote-logging \
+	--model-ckpt-uri "ssh://ftp_ml:zCm5E0xc@mldisk.kplabs.pl:/ml_infrastructure_storage/mlflow/panta_rhei/artifacts/1/${run_id}/artifacts/last/last.ckpt" \
+	"Final evaluation UNet ablation (deterministic)"
+
